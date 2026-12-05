@@ -191,7 +191,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         sender_name = user_info.user_cardname or user_info.user_nickname or user_info.user_id
         bot_name = global_config.bot.nickname.strip() or sender_name
         target_message_id = to_display_message_id(reply_message.message_id) if reply_message.message_id else "未知"
-        # target_time = reply_message.timestamp.strftime("%Y-%m-%d %H:%M:%S")
         quote_ids = extract_quote_ids_from_message_sequence(reply_message.raw_message)
         target_content = self._normalize_content(self._build_target_message_content(reply_message), limit=300)
         if not target_content:
@@ -205,23 +204,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
                     f"- 你之前的发言内容：{target_content}",
                 ]
             )
-
-        # target_lines = [
-        #     "【本次回复目标】",
-        #     f"- msg_id：{target_message_id}",
-        # ]
-        # if quote_ids:
-        #     target_lines.append(f"- quote={','.join(quote_ids)}")
-        # target_lines.extend(
-        #     [
-        #         f"- 时间：{target_time}",
-        #         f"- 用户名：{sender_name}",
-        #         f"- 发言内容：{target_content}",
-        #         "",
-        #         "你这次要回复的就是这条目标消息，请结合整段上下文理解，但不要把其他历史消息当成当前回复对象。",
-        #     ]
-        # )
-        # return "\n".join(target_lines)
 
         target_lines = [
             f"你想要回复的消息是 {sender_name} 发送的 msg_id为 {target_message_id} 的消息，你这次要回复的就是这条目标消息，不要把其他历史消息当成当前回复对象。",
@@ -424,12 +406,7 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         if not session_id:
             return ""
         scene = self._get_reply_scene(session_id)
-        block = scene.prompts.replyer_attention_block(self._get_chat_prompt_for_chat(session_id, scene.is_group))
-        memory_prompt = str(getattr(global_config.chat, "cross_session_memory_prompt", "") or "").strip()
-        if memory_prompt:
-            memory_block = f"跨会话记忆说明：\n{memory_prompt}"
-            return block.rstrip() + "\n\n" + memory_block + "\n" if block else "在该聊天中的注意事项：\n" + memory_block + "\n"
-        return block
+        return scene.prompts.replyer_attention_block(self._get_chat_prompt_for_chat(session_id, scene.is_group))
 
     @staticmethod
     def _get_prompt_locale() -> str:
@@ -510,7 +487,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         reply_reason: str,
         expression_habits: str = "",
         stream_id: Optional[str] = None,
-        reference_info: str = "",
     ) -> str:
         del reply_message
         del reply_reason
@@ -525,7 +501,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
                 replyer_output_instruction=self._build_replyer_output_instruction(),
                 identity=self._build_personality_prompt(),
                 reply_style=self._select_reply_style(),
-                long_term_memory_block=self._build_long_term_memory_block(reference_info),
                 system_guidance=build_system_guidance_prompt(global_config.bot.nickname),
             )
         except Exception:
@@ -538,22 +513,13 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
 
     @staticmethod
     def _build_long_term_memory_block(reference_info: str) -> str:
-        """将 Planner 传入的记忆参考注入到 system prompt。
-
-        reference_info 原本只出现在最终 user message 的【参考信息】段落中，
-        这会让模型把它当作"用户给的额外提示"而非"我自己的记忆"。把它同时
-        放到 system prompt，让模型以第一人称认知这些事实（"我知道的事"），
-        在被问到跨聊天流事实时更愿意直接引用而非回退到"看不到"。
-
-        reference_info 为空时返回空字符串，避免输出冗余空块。
-        """
-
-        text = (reference_info or "").strip()
+        """将当轮记忆参考组装为历史消息后的尾部提示块，避免污染 system_prompt 的 KV 缓存前缀。"""
+        text = reference_info.strip()
         if not text:
             return ""
         return (
             "【你已知的长期记忆要点（可直接以第一人称引用，不必说\"用户告诉我\"）】\n"
-            f"{text}\n"
+            f"{text}"
         )
 
     def _build_reply_instruction(self) -> str:
@@ -711,7 +677,9 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
             reply_reason=reply_reason,
             expression_habits=expression_habits,
             stream_id=stream_id,
-            reference_info=str((reply_tool_args or {}).get("reference_info") or ""),
+        )
+        long_term_memory_message = self._build_long_term_memory_block(
+            str((reply_tool_args or {}).get("reference_info") or "")
         )
         final_user_message = self._build_final_user_message(
             chat_history=chat_history,
@@ -739,6 +707,8 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
             items.append(
                 ContextItemBuilder().set_role(RoleType.User).add_text_content(temporary_reply_style_message).build()
             )
+        if long_term_memory_message:
+            items.append(ContextItemBuilder().set_role(RoleType.User).add_text_content(long_term_memory_message).build())
         if chat_anlyze_message:
             items.append(ContextItemBuilder().set_role(RoleType.User).add_text_content(chat_anlyze_message).build())
         items.append(ContextItemBuilder().set_role(RoleType.User).add_text_content(final_user_message).build())

@@ -681,12 +681,6 @@ class MaisakaChatLoopService:
         self.passive_replyer_override: Optional[bool] = None
 
     @property
-    def personality_prompt(self) -> str:
-        """返回人格提示词，用于 Planner 模板加载失败时的安全降级。"""
-
-        return self._build_personality_prompt()
-
-    @property
     def behavior_style_prompt(self) -> str:
         """返回 Planner 使用的行为风格提示词。"""
 
@@ -764,47 +758,20 @@ class MaisakaChatLoopService:
         except (TypeError, ValueError):
             return default
 
-    @staticmethod
-    def _log_prompt_cache_usage(
-        *,
-        request_kind: str,
-        prompt_tokens: int,
-        prompt_cache_hit_tokens: int,
-        prompt_cache_miss_tokens: int,
-    ) -> None:
-        """记录模型 KV cache 命中情况。"""
-
-        prompt_cache_total_tokens = prompt_cache_hit_tokens + prompt_cache_miss_tokens
-        prompt_cache_hit_rate = (
-            prompt_cache_hit_tokens / prompt_cache_total_tokens * 100 if prompt_cache_total_tokens > 0 else 0
-        )
-        logger.info(
-            f"Planner缓存 [{request_kind}] 输入={prompt_tokens} "
-            f"命中={prompt_cache_hit_tokens} 未命中={prompt_cache_miss_tokens} "
-            f"命中率={prompt_cache_hit_rate:.2f}%"
-        )
-
     def _build_personality_prompt(self) -> str:
         """构造人格提示词。"""
-
-        try:
-            bot_name = global_config.bot.nickname.strip()
-            alias_names = [alias_name.strip() for alias_name in global_config.bot.alias_names if alias_name.strip()]
-            prompt_personality = global_config.personality.personality.strip()
-            if not prompt_personality:
-                prompt_personality = "是人类。"
-
-            if prompt_personality.startswith("是"):
-                identity_line = f"{bot_name}{prompt_personality}"
-            else:
-                identity_line = f"{bot_name}是{prompt_personality}"
-
-            prompt_lines = [identity_line]
-            if alias_names:
-                prompt_lines.append(f"{bot_name}的昵称还有{','.join(alias_names)}")
-            return "\n".join(prompt_lines)
-        except Exception:
-            return "麦麦是人类。"
+        bot_name = global_config.bot.nickname.strip()
+        alias_names = [alias_name.strip() for alias_name in global_config.bot.alias_names if alias_name.strip()]
+        prompt_personality = global_config.personality.personality.strip() or "是人类。"
+        identity_line = (
+            f"{bot_name}{prompt_personality}"
+            if prompt_personality.startswith("是")
+            else f"{bot_name}是{prompt_personality}"
+        )
+        prompt_lines = [identity_line]
+        if alias_names:
+            prompt_lines.append(f"{bot_name}的昵称还有{','.join(alias_names)}")
+        return "\n".join(prompt_lines)
 
     async def ensure_chat_prompt_loaded(self, tools_section: str = "") -> None:
         """确保主聊天提示词已经加载完成。
@@ -1377,12 +1344,6 @@ class MaisakaChatLoopService:
         prompt_cache_miss_tokens = getattr(generation_result, "prompt_cache_miss_tokens", 0) or 0
         if prompt_cache_miss_tokens == 0 and prompt_cache_hit_tokens > 0:
             prompt_cache_miss_tokens = max(generation_result.prompt_tokens - prompt_cache_hit_tokens, 0)
-        self._log_prompt_cache_usage(
-            request_kind=request_kind,
-            prompt_tokens=generation_result.prompt_tokens,
-            prompt_cache_hit_tokens=prompt_cache_hit_tokens,
-            prompt_cache_miss_tokens=prompt_cache_miss_tokens,
-        )
 
         # Provider 原生推理与 Planner 显式正文语义不同，必须分别保留。
         serialized_output_items = serialize_prompt_items(generation_result.output_items)

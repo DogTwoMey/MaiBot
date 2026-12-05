@@ -10,6 +10,16 @@
 
 ---
 
+## 2026-12-04 分叉收敛与多模态插件化整理
+
+在不引入主体结构性分叉的前提下，清理历史遗留补丁与死模块，将多模态协同收敛至插件层：
+
+- `src/A_memorix/core/utils/summary_importer.py`：移除破坏 URL 的 fork 私有 JSON 抢救补丁，恢复与 upstream 完全一致。
+- 删除无引用死模块：`src/maisaka/buffer_reviewer/`、`src/maisaka/planner_interrupt_policy.py`、`src/maisaka/builtin_tool/query_person_info.py` 及废弃插件 `local_offline-message-review`。
+- `src/chat/replyer/maisaka_generator_base.py` 与三语 `maisaka_replyer.prompt`：将 `{long_term_memory_block}` 从 `system_prompt` 移至历史消息后注入，消除每轮破坏 KV Cache 前缀的问题。
+- `src/common/utils/path_utils.py`：改用 `get_instance_root()` 感知 `MAIBOT_INSTANCE_DIR`；`src/services/memory_flow_service.py` 同步计数查询放入 `asyncio.to_thread`，并以独立 `_last_idle_scan_at` 防止高活跃会话饿死安静私聊的空闲摘要。
+- 重新执行 D4（移除 `_log_prompt_cache_usage`）；`openai_client.py` 放宽 Qwen-Omni 识别并支持 `extra_params["audio_prompt"]`；`apisource/_common.py` 与 `scripts/sync_upstream.py` 对齐最新字段与实例目录。
+
 ## 2026-09-23 upstream dev 同步基线
 
 合并 `refs/remotes/upstream/dev` 的 `4117691c0`，接纳回复压缩合并时保留分隔符、统计查询列投影和图片记忆启动核对异步化修复。
@@ -71,7 +81,7 @@
 | [D11](#d11-bot-级-user-id-感知) | Bot 级 user_id 感知（同 id 不同名问题） | `src/maisaka/runtime.py` | 已落地 |
 | [D12](#d12-启发自-fork-但上游已官方支持的项) | 启发自 fork、但上游已官方支持的项 | 多处 | 合并时需转用上游方案 |
 | [D13](#d13-已收敛的表达与黑话学习开关修复) | 已收敛的表达与黑话学习开关修复 | `src/maisaka/runtime.py` | 已转用 upstream 拆分方案 |
-| [D14](#d14-德蕾琪娜自我视觉识别插件分支) | 德蕾琪娜自我视觉识别插件分支 | `plugins/sengokucola_self-identity-plugin/` | 插件分支落地 |
+| [D14](#d14-德蕾琪娜自我视觉识别插件分支) | 德蕾琪娜自我视觉识别插件分支 | `plugins/DogTwoMey_self-identity-embedding-plugin/` | 已迁入独立插件（旧分支停用） |
 | [D15](#d15-消息合批静默窗口与最大等待上限) | 消息合批静默窗口与最大等待上限 | `src/maisaka/runtime.py` + `ChatReplyTimingConfig` | 已落地 |
 
 ---
@@ -82,8 +92,8 @@
 
 **fork 方案**：新建 [`src/common/utils/path_utils.py`](../../src/common/utils/path_utils.py)：
 
-- `to_stored_path(absolute_path) -> str`：入库前把项目根替换为项目相对路径（`data/emoji/xxx.jpg`）
-- `resolve_stored_path(stored_path) -> Path`：读取时按当前项目根解析回绝对路径
+- `to_stored_path(absolute_path) -> str`：入库前基于 `get_instance_root()` 替换为实例相对路径（`data/emoji/xxx.jpg`），兼容 `MAIBOT_INSTANCE_DIR` 多实例隔离
+- `resolve_stored_path(stored_path) -> Path`：读取时按当前实例根解析回绝对路径
 
 **接入点**：当前直接接入集中在 [`src/common/utils/utils_file.py`](../../src/common/utils/utils_file.py)，二进制文件写入时调用 `to_stored_path`，读取时调用 `resolve_stored_path`；图片和表情包模块通过该公共文件接口间接使用路径抽象。
 
@@ -247,7 +257,7 @@ uv run python apisource/manage.py --provider deepseek --tier high --apply
 - 工具返回 `confirmed / likely / possible / unlikely / not_self`，并携带 `component_scores`；插件侧会按分项阈值二次收紧模型结论，避免单项相似被抬高成确认。
 - 本地 `bot_config.toml` 和 `data/custom_prompts/zh-CN/*` 已调整为：需要自我图像判断时优先调用工具；单凭银发/幼态不强认，但多项核心视觉锚点接近时不再因为缺少标题文字直接否定。
 
-**合并策略**：主程序上游合并时不应把这项当成核心 runtime 分歧；它是本地插件仓库分支能力。若 upstream 后续提供官方视觉 identity stage，可以把 prompt 调用迁移到官方能力，并保留 `self_image` 图库作为参考数据源。
+**合并策略**：`sengokucola_self-identity-plugin` 中的 `identity_match.enabled` 现已关闭，角色视觉身份核验已全面由独立插件 `DogTwoMey_self-identity-embedding-plugin`（CCIP 嵌入门控 + SoM 灰区视觉锚点复核 + `.persona.zip` 离线包）承接，`sengokucola_self-identity-plugin` 仅保留人设图库浏览与基础信息卡片。主程序与 upstream 保持零耦合。
 
 ---
 

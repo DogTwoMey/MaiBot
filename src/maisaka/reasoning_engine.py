@@ -136,11 +136,6 @@ PLANNER_REPLY_TOOL_NEGATION_SUFFIXES = (
     "never ",
     "no need to ",
 )
-# Planner 正文写了要回复却没调用任何工具时，追加给下一轮的提醒
-PLANNER_UNSENT_REPLY_HINT = (
-    "你上一轮的输出没有调用任何工具，聊天里没有出现任何新消息：你的文字输出只有你自己能看到。\n"
-    "如果你打算发言，必须调用 reply 工具；如果你决定不发言，直接结束即可，不需要解释。"
-)
 
 
 @dataclass(frozen=True, slots=True)

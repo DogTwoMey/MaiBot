@@ -533,6 +533,7 @@ class ChatSummaryWritebackService:
         self._worker_task: Optional[asyncio.Task] = None
         self._stopping = False
         self._states: dict[str, ChatSummaryWritebackState] = {}
+        self._last_idle_scan_at: float = 0.0
 
     async def start(self) -> None:
         if self._worker_task is not None and not self._worker_task.done():
@@ -565,29 +566,36 @@ class ChatSummaryWritebackService:
             logger.warning("聊天摘要写回队列已满，跳过本次触发")
 
     async def _worker_loop(self) -> None:
+        self._last_idle_scan_at = time.monotonic()
         try:
             while not self._stopping:
                 idle_seconds = self._idle_trigger_seconds()
+                poll_interval = min(float(idle_seconds), 30.0) if idle_seconds > 0 else 0.0
+                timed_out = False
                 try:
-                    if idle_seconds > 0:
-                        message = await asyncio.wait_for(
-                            self._queue.get(),
-                            timeout=float(idle_seconds),
-                        )
+                    if poll_interval > 0:
+                        message = await asyncio.wait_for(self._queue.get(), timeout=poll_interval)
                     else:
                         message = await self._queue.get()
                 except asyncio.TimeoutError:
+                    timed_out = True
+                    message = None
+
+                if not timed_out:
+                    try:
+                        await self._handle_message(message)
+                    except Exception as exc:
+                        logger.warning(f"聊天摘要写回处理失败: {exc}", exc_info=True)
+                    finally:
+                        self._queue.task_done()
+
+                now_mono = time.monotonic()
+                if idle_seconds > 0 and (timed_out or now_mono - self._last_idle_scan_at >= poll_interval):
+                    self._last_idle_scan_at = now_mono
                     try:
                         await self._run_idle_tick()
                     except Exception as exc:
-                        logger.warning("聊天摘要空闲兜底扫描失败: %s", exc, exc_info=True)
-                    continue
-                try:
-                    await self._handle_message(message)
-                except Exception as exc:
-                    logger.warning(f"聊天摘要写回处理失败: {exc}", exc_info=True)
-                finally:
-                    self._queue.task_done()
+                        logger.warning("聊天摘要空闲扫描失败: %s", exc, exc_info=True)
         except asyncio.CancelledError:
             raise
 
@@ -597,7 +605,11 @@ class ChatSummaryWritebackService:
             return
 
         message_time = self._extract_message_timestamp(message)
-        total_message_count = self._count_messages_until_trigger(session_id=session_id, message_time=message_time)
+        total_message_count = await asyncio.to_thread(
+            self._count_messages_until_trigger,
+            session_id=session_id,
+            message_time=message_time,
+        )
         if total_message_count <= 0:
             return
 
@@ -720,7 +732,7 @@ class ChatSummaryWritebackService:
             if now - state.last_activity_at < idle_seconds:
                 continue
             try:
-                total = count_messages(session_id=session_id)
+                total = await asyncio.to_thread(count_messages, session_id=session_id)
             except Exception as exc:
                 logger.warning(
                     "空闲兜底扫描获取消息计数失败: session_id=%s error=%s",

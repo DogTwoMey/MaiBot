@@ -90,7 +90,7 @@ def sync_one(repo: Path, label: str, apply: bool, rebase: bool) -> bool:
 
     run(["git", "fetch", "upstream"], cwd=repo)
     branch = default_branch(repo, "upstream")
-    up_ref = f"upstream/{branch}"
+    up_ref = f"refs/remotes/upstream/{branch}"
 
     # Show what's missing on origin relative to upstream.
     diff = subprocess.run(

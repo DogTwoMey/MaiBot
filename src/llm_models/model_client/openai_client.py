@@ -554,7 +554,7 @@ def _convert_assistant_item_group(
                 reasoning_parts.append(item.replay.materialize()["reasoning_content"])
 
     content = "".join(text_parts)
-    reasoning_content = "\n".join(reasoning_parts)
+    reasoning_content = "".join(reasoning_parts)
     if not content and not tool_calls and not reasoning_content:
         return None
     payload: ChatCompletionAssistantMessageParam = {
@@ -563,8 +563,8 @@ def _convert_assistant_item_group(
     }
     if tool_calls:
         payload["tool_calls"] = _convert_assistant_tool_calls(tool_calls)
-    if reasoning_parts or include_reasoning_content:
-        return cast(ChatCompletionAssistantMessageParam, {**payload, "reasoning_content": "".join(reasoning_parts)})
+    if reasoning_parts or (include_reasoning_content and bool(tool_calls)):
+        return cast(ChatCompletionAssistantMessageParam, {**payload, "reasoning_content": reasoning_content})
     return payload
 
 
@@ -2095,8 +2095,10 @@ class OpenaiClient(AdapterClient[AsyncStream[ChatCompletionChunk], ChatCompletio
         """
         model_info = request.model_info
         audio_base64 = request.audio_base64
-        extra_params = request.extra_params
-        is_qwen_omni = self.api_provider.name == "BaiLian" and model_info.model_identifier == "qwen3.8-omni-flash"
+        extra_params = dict(request.extra_params or {})
+        custom_audio_prompt = str(extra_params.pop("audio_prompt", None) or getattr(request, "prompt", "") or "").strip()
+        normalized_model_id = model_info.model_identifier.strip().lower()
+        is_qwen_omni = "omni" in normalized_model_id and normalized_model_id.startswith("qwen")
         operation = "chat.completions.create" if is_qwen_omni else "audio.transcriptions.create"
         snapshot_provider_request = {
             "base_url": self.api_provider.base_url,
@@ -2119,12 +2121,13 @@ class OpenaiClient(AdapterClient[AsyncStream[ChatCompletionChunk], ChatCompletio
                 ):
                     audio_format = "mp3"
                 else:
-                    raise ValueError("百炼 qwen3.8-omni-flash 语音识别需要 WAV 或 MP3 音频")
+                    raise ValueError(f"{model_info.model_identifier} 语音识别需要 WAV 或 MP3 音频")
+                audio_prompt = custom_audio_prompt or "请只转写这段音频中的人声，不要添加说明。"
                 messages = [{
                     "role": "user",
                     "content": [
                         {"type": "input_audio", "input_audio": {"data": f"data:;base64,{audio_base64}", "format": audio_format}},
-                        {"type": "text", "text": "请只转写这段音频中的人声，不要添加说明。"},
+                        {"type": "text", "text": audio_prompt},
                     ],
                 }]
                 snapshot_provider_request["request_kwargs"] = {

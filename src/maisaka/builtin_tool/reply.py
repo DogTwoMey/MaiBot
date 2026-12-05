@@ -144,8 +144,8 @@ def get_tool_spec(context: Optional[ToolAvailabilityContext] = None) -> ToolSpec
         "msg_id": {
             "type": "string",
             "description": (
-                "可选。普通回合可填写真实聊天消息 msg_id；省略或留空表示向当前会话发言，内部任务编号也不作为引用。"
-                "插件主动聊天任务或当前系统上下文只能使用本轮触发 ID，或留空由系统填充；禁止借用历史消息。"
+                "必填字符串。普通回合可填写真实聊天消息 msg_id，不针对特定消息发言时传空字符串 \"\"；内部任务编号不作为引用。"
+                "插件主动聊天任务或当前系统上下文只能使用本轮触发 ID 或传空字符串 \"\"，禁止借用历史消息。"
             ),
         },
         "chat_anlyze": {
@@ -427,16 +427,20 @@ def _with_duplicate_target_reply_reminder(
 
 def _is_proactive_task_message(message: Any) -> bool:
     """判断消息是否为当前插件主动聊天任务。"""
-
-    message_id = str(getattr(message, "message_id", "") or "").strip()
-    return message_id.startswith("proactive:")
+    if message is None:
+        return False
+    message_id = message.message_id if isinstance(message, SessionMessage) else str(getattr(message, "message_id", ""))
+    return str(message_id).strip().startswith("proactive:")
 
 
 def _is_synthetic_context_message(message: Any) -> bool:
     """判断消息是否为插件注入的系统上下文。"""
-
-    message_info = getattr(message, "message_info", None)
-    additional_config = getattr(message_info, "additional_config", None)
+    if message is None:
+        return False
+    message_info = message.message_info if isinstance(message, SessionMessage) else getattr(message, "message_info", None)
+    if message_info is None:
+        return False
+    additional_config = message_info.additional_config
     if not isinstance(additional_config, dict):
         return False
     return additional_config.get("synthetic_context") is True or additional_config.get("offline_review") is True
@@ -451,7 +455,11 @@ def _resolve_reply_target_message(
 
     target_message_id = str(requested_message_id or "").strip()
     active_trigger_message = tool_ctx.runtime.get_active_turn_trigger_message()
-    active_trigger_id = str(getattr(active_trigger_message, "message_id", "") or "").strip()
+    active_trigger_id = (
+        active_trigger_message.message_id.strip()
+        if isinstance(active_trigger_message, SessionMessage)
+        else str(getattr(active_trigger_message, "message_id", "") or "").strip()
+    )
     is_proactive_task = _is_proactive_task_message(active_trigger_message)
     is_active_synthetic_context = _is_synthetic_context_message(active_trigger_message)
 
@@ -652,7 +660,7 @@ async def _execute_reply(
                 preparation_metadata["reply_supplement"] = {"status": "failed", "error": str(exc)}
                 logger.exception(f"{tool_ctx.runtime.log_prefix} 回复补充生成失败，跳过补充并继续发送正文")
                 return target_message
-            if is_proactive_task and (supplement.target_message is not None or (supplement.target_message is not None and supplement.target_message.message_id != target_message_id)):
+            if is_proactive_task and supplement.target_message is not None:
                 raise ValueError("主动任务或系统上下文回复不能引用或切换到历史消息")
             if supplement.target_message is not None:
                 target_message = supplement.target_message

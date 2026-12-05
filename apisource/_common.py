@@ -12,19 +12,21 @@ config/model_config.toml，同时保留其它 provider 的条目与 api_key。
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Set, Tuple
+
+import os
+import shutil
 
 
 # ---------------------------------------------------------------------------
-# 路径常量（与 PROJECT_ROOT 相关）
+# 路径常量（支持 MAIBOT_INSTANCE_DIR 多实例根目录）
 # ---------------------------------------------------------------------------
 
 APISOURCE_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = APISOURCE_DIR.parent
+PROJECT_ROOT = Path(os.environ["MAIBOT_INSTANCE_DIR"]).expanduser().resolve() if os.environ.get("MAIBOT_INSTANCE_DIR") else APISOURCE_DIR.parent
 CONFIG_PATH = PROJECT_ROOT / "config" / "model_config.toml"
 BACKUP_DIR = PROJECT_ROOT / "config" / "backup"
 
@@ -33,15 +35,28 @@ BACKUP_DIR = PROJECT_ROOT / "config" / "backup"
 # 任务槽常量（全部 provider 共享）
 # ---------------------------------------------------------------------------
 
-TASK_SLOTS: Tuple[str, ...] = ("replyer", "planner", "utils", "vlm", "voice", "embedding")
+TASK_SLOTS: Tuple[str, ...] = (
+    "replyer",
+    "planner",
+    "fast_model",
+    "learner",
+    "utils",
+    "vlm",
+    "voice",
+    "embedding",
+    "image_embedding",
+)
 
 TASK_PARAMS: Dict[str, Dict[str, Any]] = {
-    "replyer":   {"max_tokens": 4096, "temperature": 1.0, "slow_threshold": 120},
-    "planner":   {"max_tokens": 8000, "temperature": 0.7, "slow_threshold": 12},
-    "utils":     {"max_tokens": 4096, "temperature": 0.5, "slow_threshold": 15},
-    "vlm":       {"max_tokens": 512,  "temperature": 0.3, "slow_threshold": 15},
-    "voice":     {"max_tokens": 1024, "temperature": 0.3, "slow_threshold": 12},
-    "embedding": {"max_tokens": 1024, "temperature": 0.3, "slow_threshold": 5},
+    "replyer":         {"max_tokens": 4096, "temperature": 1.0, "hard_timeout": 120},
+    "planner":         {"max_tokens": 8000, "temperature": 0.7, "hard_timeout": 60},
+    "fast_model":      {"max_tokens": 2048, "temperature": 0.5, "hard_timeout": 30},
+    "learner":         {"max_tokens": 4096, "temperature": 0.3, "hard_timeout": 60},
+    "utils":           {"max_tokens": 4096, "temperature": 0.5, "hard_timeout": 45},
+    "vlm":             {"max_tokens": 1024, "temperature": 0.3, "hard_timeout": 60},
+    "voice":           {"max_tokens": 1024, "temperature": 0.3, "hard_timeout": 30},
+    "embedding":       {"max_tokens": 1024, "temperature": 0.3, "hard_timeout": 30},
+    "image_embedding": {"max_tokens": 1024, "temperature": 0.3, "hard_timeout": 45},
 }
 
 
@@ -147,7 +162,6 @@ def _merge_api_providers(doc, new_providers_aot, is_managed: Callable[[str], boo
         - new 里出现但现有 doc 没有的 entry → 追加到末尾（api_key 仍会尝试回填）。
     """
 
-    import tomlkit
     from tomlkit import aot
 
     existing = list(doc.get("api_providers") or [])
@@ -201,7 +215,6 @@ def _merge_models(doc, new_models_aot, is_managed_provider: Callable[[str], bool
         - new 里出现但现有 doc 没有的 entry → 追加。
     """
 
-    import tomlkit
     from tomlkit import aot
 
     existing = list(doc.get("models") or [])
