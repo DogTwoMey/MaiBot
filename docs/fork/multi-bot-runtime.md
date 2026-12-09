@@ -23,7 +23,9 @@ D:\MaiBot\start-multi-bot.bat
 D:\MaiBot\stop-multi-bot.bat
 ```
 
-启动入口调用 `D:\MaiBot\start-services.bat`，其中统一保存两个 SearXNG 服务及共享图像服务定义；随后复用 SnowLuma 启动器，再启动原生 Host。重复启动会检查现有 Host；8001/8101 是 Bot HTTP 占用检查，8096/8296 是 SnowLuma 的连接端口，不应阻止启动。
+启动入口调用 `D:\MaiBot\start-services.bat`，其中统一保存两个 SearXNG 服务及共享图像服务定义；随后复用 SnowLuma 启动器，再启动原生 Host。重复启动会检查现有 Host；8001/8101 是 Bot HTTP 占用检查。SnowLuma 的正向 WebSocket 在本机回环地址监听：MaiBot 使用 `8096`，MaiBot2 使用 `18296`。启动检查应允许 SnowLuma 已在监听。
+
+调整端口时，在 SnowLuma 中保存对应账号的 WebSocket 服务端配置，并将该 Bot 的 `plugins/maibot-team_snowluma-adapter/config.toml` 中的 `[client].port` 设为相同值。使用 `host restart --bot-id <bot_id> -d <workspace>` 仅重启该 worker，然后检查新端口是否出现 `Established` 连接。
 
 停止入口通过原生控制通道请求关闭，最多等待 90 秒，取得 Host 和所有 worker 的运行租约后才返回成功；超时会报错，不强杀。共享 SnowLuma、图像服务和 Docker 服务保留，避免影响其它调用方。
 
